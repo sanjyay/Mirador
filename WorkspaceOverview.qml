@@ -1830,6 +1830,9 @@ Item {
     else
       return
     Qt.callLater(root.dismiss) // WINDOW ACTIVATION CLOSES MIRADOR
+    // Hyprland doesn't move focus between windows while the overlay holds the
+    // keyboard, so ask again once it is gone.
+    if (address) Qt.callLater(function() { root.scheduleCompositorFocusRestore(null, address) })
   }
 
   function activeToplevelForWorkspace(workspace) {
