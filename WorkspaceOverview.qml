@@ -761,7 +761,7 @@ Item {
     var toplevels = Hyprland.toplevels ? Hyprland.toplevels.values : []
     for (var i = 0; i < toplevels.length; i++) {
       var t = toplevels[i]
-      if (t && t.workspace && t.workspace.id === ws.id) {
+      if (t && t.workspace && t.workspace.id === ws.id && t.workspace.name === ws.name) {
         count++
       }
     }
@@ -776,8 +776,8 @@ Item {
       var ws = wsValues[i]
       if (!ws) continue
       if (root.isSpecialWorkspace(ws) && root.workspaceWindowCount(ws) > 0) {
-        if (!seenIds[ws.id]) {
-          seenIds[ws.id] = true
+        if (!seenIds[ws.name]) {
+          seenIds[ws.name] = true
           specials.push(ws)
         }
       }
@@ -786,8 +786,8 @@ Item {
     var tops = Hyprland.toplevels ? Hyprland.toplevels.values : []
     for (var j = 0; j < tops.length; j++) {
       var tws = tops[j] ? tops[j].workspace : null
-      if (tws && root.isSpecialWorkspace(tws) && !seenIds[tws.id]) {
-        seenIds[tws.id] = true
+      if (tws && root.isSpecialWorkspace(tws) && !seenIds[tws.name]) {
+        seenIds[tws.name] = true
         specials.push(tws)
       }
     }
@@ -796,9 +796,9 @@ Item {
     if (mon && mon.lastIpcObject && mon.lastIpcObject.specialWorkspace) {
       var sw = mon.lastIpcObject.specialWorkspace
       var swName = String(sw.name || "")
-      if (WindowModel.isSpecialWorkspaceName(swName) && !seenIds[sw.id]) {
-        seenIds[sw.id] = true
-        var swWs = root.workspaceById(sw.id) || root.workspaceById(sw.name) || sw
+      if (WindowModel.isSpecialWorkspaceName(swName) && !seenIds[swName]) {
+        seenIds[swName] = true
+        var swWs = root.workspaceById(sw.name) || sw
         specials.push(swWs)
       }
     }
@@ -862,8 +862,26 @@ Item {
     return Hyprland.focusedWorkspace
   }
 
+  function workspaceKey(ws) {
+    return WindowModel.workspaceKey(ws)
+  }
+
+  function workspaceByKey(key) {
+    var values = Hyprland.workspaces ? Hyprland.workspaces.values : []
+    for (var i = 0; i < values.length; i++) {
+      if (values[i] && root.workspaceKey(values[i]) === key) return values[i]
+    }
+    var tops = Hyprland.toplevels ? Hyprland.toplevels.values : []
+    for (var j = 0; j < tops.length; j++) {
+      var tws = tops[j] ? tops[j].workspace : null
+      if (tws && root.workspaceKey(tws) === key) return tws
+    }
+    return null
+  }
+
   function workspaceById(id) {
     if (id === null || id === undefined) return null
+    if (typeof id === "number" && id <= WindowModel.WORKSPACE_KEY_BASE) return root.workspaceByKey(id)
     var idStr = String(id)
     var strippedTarget = idStr.indexOf("name:") === 0 ? idStr.slice(5) : idStr
     var values = Hyprland.workspaces ? Hyprland.workspaces.values : []
@@ -896,7 +914,7 @@ Item {
       var ws = values[i]
       if (!ws) continue
       if (!root.isSpecialWorkspace(ws)) {
-        var idNum = Number(ws.id)
+        var idNum = root.workspaceKey(ws)
         if (idNum > 0) {
           if (numericIds.indexOf(idNum) === -1) numericIds.push(idNum)
         } else {
@@ -910,7 +928,7 @@ Item {
       var tws = tops[j] ? tops[j].workspace : null
       if (!tws) continue
       if (!root.isSpecialWorkspace(tws)) {
-        var tid = Number(tws.id)
+        var tid = root.workspaceKey(tws)
         if (tid > 0) {
           if (numericIds.indexOf(tid) === -1) numericIds.push(tid)
         } else {
@@ -922,7 +940,7 @@ Item {
     if (numericIds.length === 0 && namedIds.length === 0) {
       var focused = Hyprland.focusedWorkspace
       if (focused && !root.isSpecialWorkspace(focused)) {
-        var fId = Number(focused.id)
+        var fId = root.workspaceKey(focused)
         if (fId > 0) numericIds.push(fId)
         else namedIds.push(fId)
       } else {
@@ -948,7 +966,7 @@ Item {
     })
     var specialIds = []
     for (var s = 0; s < specials.length; s++) {
-      specialIds.push(Number(specials[s].id))
+      specialIds.push(root.workspaceKey(specials[s]))
     }
 
     return numericIds.concat(namedIds).concat(specialIds)
@@ -977,7 +995,8 @@ Item {
       var isSpecial = ws ? root.isSpecialWorkspace(ws) : (function() {
         var s = root.specialWorkspaces()
         for (var si = 0; si < s.length; si++) {
-          if (s[si].id === id || String(s[si].id) === String(id)) return true
+          if (s[si].id === id || String(s[si].id) === String(id)
+            || root.workspaceKey(s[si]) === id) return true
         }
         return false
       })()
@@ -1228,7 +1247,7 @@ Item {
   function initialSelectedCardIndex() {
     var cur = root.currentActiveWorkspace()
     if (cur) {
-      var curId = cur.id !== undefined ? cur.id : cur
+      var curId = typeof cur === "object" ? root.workspaceKey(cur) : cur
       var curName = cur.name || ""
       var isCurSpecial = root.isSpecialWorkspace(cur)
       var curSpecName = isCurSpecial ? root.specialWorkspaceName(cur) : ""
@@ -1401,7 +1420,7 @@ Item {
   }
 
   function sourceWorkspaceId(toplevel) {
-    return toplevel && toplevel.workspace ? Number(toplevel.workspace.id) : -1
+    return root.workspaceKey(toplevel ? toplevel.workspace : null)
   }
 
   function dispatchWorkspace(workspaceId) {
@@ -1847,7 +1866,11 @@ Item {
         if (!top) continue
         var ipc = top.lastIpcObject || {}
         var tws = top.workspace || ipc.workspace
-        if (tws && (tws.id === wsId || tws.name === wsId || String(tws.id) === String(wsId))) {
+        // Named and special workspaces can share one id, so compare keys.
+        var sameWorkspace = tws && (wsObj
+          ? root.workspaceKey(tws) === root.workspaceKey(wsObj)
+          : (tws.id === wsId || tws.name === wsId || String(tws.id) === String(wsId)))
+        if (sameWorkspace) {
           toplevels.push(top)
         }
       }
