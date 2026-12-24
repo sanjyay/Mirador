@@ -227,8 +227,29 @@ Item {
         readonly property int windowCount: effectiveToplevels.length
         readonly property bool occupied: windowCount > 0
 
+        readonly property var scrollingGeometries: {
+          var revision = slotItem.toplevelRevision
+          var tops = slotItem.effectiveToplevels
+          var ipcs = []
+          for (var i = 0; i < tops.length; i++) {
+            var p = tops[i]
+            var top = (p && p.toplevel) ? p.toplevel : p
+            ipcs.push((p && p.lastIpcObject) ? p.lastIpcObject : (top ? top.lastIpcObject : null))
+          }
+          var mon = slotItem.wsMonitor || Hyprland.focusedMonitor
+          return WindowGeometry.scrollingGridForWorkspace(
+            slotItem.workspace,
+            ipcs,
+            mon,
+            root.screenForMonitor(mon),
+            previewBox.width,
+            previewBox.height,
+            Math.max(Style.space(8), Style.spacing.xs))
+        }
+
         function windowNavigationItems() {
           var items = []
+          var scrolling = slotItem.scrollingGeometries
           for (var i = 0; i < effectiveToplevels.length; i++) {
             var previewModel = effectiveToplevels[i]
             var previewTop = previewModel && previewModel.activeMember
@@ -237,14 +258,16 @@ Item {
             var previewIpc = previewModel && previewModel.lastIpcObject
               ? previewModel.lastIpcObject
               : (previewTop ? previewTop.lastIpcObject : null)
-            var geometry = WindowGeometry.previewGeometry(
-              previewIpc,
-              wsMonitor || Hyprland.focusedMonitor,
-              root.screenForMonitor(wsMonitor || Hyprland.focusedMonitor),
-              previewBox.width,
-              previewBox.height,
-              Math.min(previewBox.width, Math.max(Style.space(48), previewBox.width * 0.15)),
-              Math.min(previewBox.height, Math.max(Style.space(36), previewBox.height * 0.20)))
+            var geometry = (scrolling && i < scrolling.length && scrolling[i])
+              ? scrolling[i]
+              : WindowGeometry.previewGeometry(
+                previewIpc,
+                wsMonitor || Hyprland.focusedMonitor,
+                root.screenForMonitor(wsMonitor || Hyprland.focusedMonitor),
+                previewBox.width,
+                previewBox.height,
+                Math.min(previewBox.width, Math.max(Style.space(48), previewBox.width * 0.15)),
+                Math.min(previewBox.height, Math.max(Style.space(36), previewBox.height * 0.20)))
             if (!geometry.valid) {
               geometry = WindowGeometry.fallbackGeometry(
                 i, windowCount, previewBox.width, previewBox.height, Style.spacing.xs)
@@ -352,6 +375,7 @@ Item {
 
             // Overlay the badge instead of reserving a full-width header.
             Row {
+              id: carouselBadgeRow
               x: WindowGeometry.snapToDevicePixels(Style.spacing.xs, root.dpr)
               y: x
               spacing: Style.spacing.sm
@@ -490,10 +514,16 @@ Item {
                       Math.min(spatialPreview.width, Math.max(Style.space(48), spatialPreview.width * 0.15)),
                       Math.min(spatialPreview.height, Math.max(Style.space(36), spatialPreview.height * 0.20)))
 
-                    readonly property var displayGeometry: previewGeometry.valid
-                      ? previewGeometry
-                      : WindowGeometry.fallbackGeometry(itemIndex, slotItem.windowCount,
-                          spatialPreview.width, spatialPreview.height, Style.spacing.xs)
+                    readonly property var scrollingGeometry: slotItem.scrollingGeometries
+                      && itemIndex >= 0 && itemIndex < slotItem.scrollingGeometries.length
+                      ? slotItem.scrollingGeometries[itemIndex]
+                      : null
+                    readonly property var displayGeometry: scrollingGeometry
+                      ? scrollingGeometry
+                      : (previewGeometry.valid
+                        ? previewGeometry
+                        : WindowGeometry.fallbackGeometry(itemIndex, slotItem.windowCount,
+                            spatialPreview.width, spatialPreview.height, Style.spacing.xs))
 
                     readonly property var renderGeometry: WindowGeometry.snapRectToDevicePixels(displayGeometry, root.dpr)
                     x: renderGeometry.x
@@ -509,6 +539,13 @@ Item {
                     z: keyboardSelected ? 90 : itemIndex + 1
 
                     toplevel: previewToplevel
+                    gridTile: Boolean(previewItem.scrollingGeometry)
+                    headerLeftInset: (previewItem.scrollingGeometry
+                      && previewItem.x <= carouselBadgeRow.x + carouselBadgeRow.width
+                      && previewItem.y <= carouselBadgeRow.y + carouselBadgeRow.height)
+                      ? (carouselBadgeRow.x + carouselBadgeRow.width - previewItem.x + Style.spacing.sm) : 0
+                    isFocusedWindow: Boolean(previewItem.scrollingGeometry && Hyprland.activeToplevel
+                      && previewToplevel && previewToplevel.address === Hyprland.activeToplevel.address)
                     isGroup: Boolean(modelData && modelData.isGroup)
                     groupMembers: (modelData && modelData.members) ? modelData.members : []
                     liveCaptureEnabled: root.livePreviews && root.visible && slotItem.visible && previewItem.visible && previewBox.visible && slotItem.normDist < 1.6

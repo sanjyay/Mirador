@@ -824,6 +824,152 @@ function previewGeometry(ipcObject, monitor, screen, areaWidth, areaHeight,
   }
 }
 
+// Detect whether a workspace should use the wrapped scrolling-order grid instead
+// of clamped spatial projection. Triggers when a non-floating window extends
+// past the monitor's usable bounds (scrolling ribbon overflow). Explicit
+// Hyprland scrolling workspaces use a tight tolerance; other layouts require a
+// clear overflow so minor border/gap rounding never shifts normal tiling.
+function isScrollingLayout(workspace, ipcList, monitor, screen) {
+  if (!ipcList || ipcList.length === 0) return false
+  var usable = usableMonitorGeometry(monitor, screen)
+  if (!usable) return false
+
+  var wsIpc = workspace && workspace.lastIpcObject ? workspace.lastIpcObject : null
+  var layoutName = String(
+    (wsIpc && (wsIpc.tiledLayout || wsIpc.layout))
+    || (workspace && workspace.tiledLayout)
+    || ""
+  ).toLowerCase().trim()
+  var explicitScrolling = layoutName === "scrolling"
+  var tolerance = explicitScrolling ? 2 : 24
+
+  var minX = usable.x - tolerance
+  var minY = usable.y - tolerance
+  var maxX = usable.x + usable.width + tolerance
+  var maxY = usable.y + usable.height + tolerance
+
+  for (var i = 0; i < ipcList.length; i++) {
+    var ipc = ipcList[i]
+    if (!ipc || ipc.floating) continue
+    var client = clientGeometry(ipc)
+    if (!client) continue
+    if (client.x < minX || client.y < minY
+        || client.x + client.width > maxX || client.y + client.height > maxY) {
+      return true
+    }
+  }
+  return false
+}
+
+// Arrange all windows of a scrolling-layout workspace into a wrapped grid that
+// preserves left-to-right column order (top-to-bottom within a stacked column).
+// Chooses the row count maximizing total fitted window area while keeping each
+// window's natural aspect ratio, so every app stays large and readable.
+// Returns an array indexed identically to ipcList.
+function scrollingGridGeometries(ipcList, areaWidth, areaHeight, spacing) {
+  var count = ipcList ? ipcList.length : 0
+  if (count === 0) return []
+
+  var safeW = Math.max(1, finiteNumber(areaWidth) || 1)
+  var safeH = Math.max(1, finiteNumber(areaHeight) || 1)
+  var gap = Math.max(0, finiteNumber(spacing) || 0)
+
+  var entries = []
+  for (var i = 0; i < count; i++) {
+    var geom = clientGeometry(ipcList[i])
+    var aspect = (geom && geom.width > 0 && geom.height > 0)
+      ? Math.max(0.1, Math.min(10, geom.width / geom.height))
+      : 16 / 9
+    entries.push({
+      originalIndex: i,
+      geom: geom,
+      aspect: aspect
+    })
+  }
+
+  entries.sort(function(a, b) {
+    if (a.geom && !b.geom) return -1
+    if (!a.geom && b.geom) return 1
+    if (a.geom && b.geom) {
+      if (Math.abs(a.geom.x - b.geom.x) > 4) return a.geom.x - b.geom.x
+      if (Math.abs(a.geom.y - b.geom.y) > 4) return a.geom.y - b.geom.y
+    }
+    return a.originalIndex - b.originalIndex
+  })
+
+  // Clamp gap so cells always keep positive size even on tiny cards.
+  var maxGap = Math.min(safeW, safeH) / (2 * Math.max(1, count))
+  gap = Math.min(gap, maxGap)
+
+  var targetAspect = safeW / safeH
+  var best = null
+  for (var R = 1; R <= count; R++) {
+    var C = Math.ceil(count / R)
+    var cellW = (safeW - gap * (C - 1)) / C
+    var cellH = (safeH - gap * (R - 1)) / R
+    if (cellW <= 0 || cellH <= 0) continue
+
+    var totalArea = 0
+    for (var k = 0; k < count; k++) {
+      var fitW = Math.min(cellW, cellH * entries[k].aspect)
+      var fitH = fitW / entries[k].aspect
+      totalArea += fitW * fitH
+    }
+    var gridAspectDiff = Math.abs((C * cellW) / (R * cellH) - targetAspect)
+    if (!best
+        || totalArea > best.totalArea + 0.5
+        || (Math.abs(totalArea - best.totalArea) <= 0.5
+          && (gridAspectDiff < best.gridAspectDiff - 0.01
+            || (Math.abs(gridAspectDiff - best.gridAspectDiff) <= 0.01 && R < best.rows)))) {
+      best = {
+        rows: R,
+        cols: C,
+        cellW: cellW,
+        cellH: cellH,
+        totalArea: totalArea,
+        gridAspectDiff: gridAspectDiff
+      }
+    }
+  }
+
+  var results = new Array(count)
+  var base = Math.floor(count / best.rows)
+  var extra = count % best.rows
+  var idx = 0
+
+  for (var r = 0; r < best.rows; r++) {
+    var inRow = base + (r < extra ? 1 : 0)
+    // Stretch partial bottom rows evenly to avoid dead side space when rows differ
+    var tileW = inRow === best.cols ? best.cellW : (safeW - gap * Math.max(0, inRow - 1)) / inRow
+    var cursorX = 0
+    var rowY = r * (best.cellH + gap)
+
+    for (var c = 0; c < inRow; c++) {
+      var entry = entries[idx++]
+      results[entry.originalIndex] = {
+        valid: true,
+        gridLayout: true,
+        x: cursorX,
+        y: rowY,
+        width: tileW,
+        height: best.cellH
+      }
+      cursorX += tileW + gap
+    }
+  }
+
+  return results
+}
+
+// Return wrapped scrolling-order grid geometries when a workspace overflows
+// horizontally/vertically in scrolling layout; otherwise return null so callers
+// keep normal spatial projection.
+function scrollingGridForWorkspace(workspace, ipcList, monitor, screen,
+                                   areaWidth, areaHeight, spacing) {
+  if (!isScrollingLayout(workspace, ipcList, monitor, screen)) return null
+  return scrollingGridGeometries(ipcList, areaWidth, areaHeight, spacing)
+}
+
 // Malformed/unavailable IPC geometry must not make a window disappear. Keep
 // such clients in a compact bottom-right grid without affecting valid clients.
 function fallbackGeometry(index, count, areaWidth, areaHeight, spacing) {
