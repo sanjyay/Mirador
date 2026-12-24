@@ -299,6 +299,28 @@ BorderSurface {
       id: spatialPreview
       anchors.fill: parent
 
+      readonly property real scrollingSpacing: Math.max(Style.space(8), root.previewSpacing)
+
+      readonly property var scrollingGeometries: {
+        var revision = root.toplevelRevision
+        var tops = root.effectiveToplevels
+        var ipcs = []
+        for (var i = 0; i < tops.length; i++) {
+          var p = tops[i]
+          var top = (p && p.toplevel) ? p.toplevel : p
+          ipcs.push((p && p.lastIpcObject) ? p.lastIpcObject : (top ? top.lastIpcObject : null))
+        }
+        var mon = root.workspaceMonitor || Hyprland.focusedMonitor
+        return WindowGeometry.scrollingGridForWorkspace(
+          root.workspace,
+          ipcs,
+          mon,
+          root.screenForMonitor(mon),
+          spatialPreview.width,
+          spatialPreview.height,
+          spatialPreview.scrollingSpacing)
+      }
+
       property var previewMap: ({})
 
       function syncPreviews() {
@@ -362,10 +384,16 @@ BorderSurface {
             spatialPreview.height,
             Math.min(spatialPreview.width, Math.max(Style.space(56), spatialPreview.width * 0.15)),
             Math.min(spatialPreview.height, Math.max(Style.space(40), spatialPreview.height * 0.20)))
-          readonly property var displayGeometry: previewGeometry.valid
-            ? previewGeometry
-            : WindowGeometry.fallbackGeometry(itemIndex, root.windowCount,
-              spatialPreview.width, spatialPreview.height, root.previewSpacing)
+          readonly property var scrollingGeometry: spatialPreview.scrollingGeometries
+            && itemIndex >= 0 && itemIndex < spatialPreview.scrollingGeometries.length
+            ? spatialPreview.scrollingGeometries[itemIndex]
+            : null
+          readonly property var displayGeometry: scrollingGeometry
+            ? scrollingGeometry
+            : (previewGeometry.valid
+              ? previewGeometry
+              : WindowGeometry.fallbackGeometry(itemIndex, root.windowCount,
+                spatialPreview.width, spatialPreview.height, root.previewSpacing))
 
           readonly property real dpr: root.overlayBadge && root.overview
             ? root.overview.gridDpr
@@ -379,6 +407,13 @@ BorderSurface {
           z: itemIndex + 1
           toplevel: previewToplevel
           workspaceHighlighted: root.isCurrent && root.windowCount > 1
+          gridTile: Boolean(previewItem.scrollingGeometry)
+          headerLeftInset: (previewItem.scrollingGeometry && root.overlayBadge
+            && previewItem.x <= cardHeader.x + cardHeader.width
+            && previewItem.y <= cardHeader.y + cardHeader.height)
+            ? (cardHeader.x + cardHeader.width - previewItem.x + Style.spacing.sm) : 0
+          isFocusedWindow: Boolean(previewItem.scrollingGeometry && Hyprland.activeToplevel
+            && previewToplevel && previewToplevel.address === Hyprland.activeToplevel.address)
           isGroup: Boolean(modelData && modelData.isGroup)
           groupMembers: (modelData && modelData.members) ? modelData.members : []
           liveCaptureEnabled: root.livePreviews && root.visible && previewArea.visible

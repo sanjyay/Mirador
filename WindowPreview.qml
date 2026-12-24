@@ -129,6 +129,10 @@ Rectangle {
   property bool keyboardSelected: false
   property bool showSelectionBorder: true
   property bool workspaceHighlighted: false
+  property bool gridTile: false
+  property bool isFocusedWindow: false
+  property real headerLeftInset: 0
+  readonly property bool showTileHeader: root.gridTile && root.width >= Style.space(70) && root.height >= Style.space(52)
 
   signal activated()
   signal tabActivated(var targetToplevel)
@@ -212,37 +216,155 @@ Rectangle {
     height: root.height
     z: root.z
     visible: root.visible
-    radius: root.radius
-    color: Util.alpha(Commons.Color.background, 0.52)
+    radius: root.gridTile ? Math.max(Style.cornerRadius, Style.space(6)) : root.radius
+    color: root.gridTile
+      ? Qt.tint(Commons.Color.background, Util.alpha(Commons.Color.menu.text,
+          (previewHover.hovered || root.isFocusedWindow) ? 0.05 : 0.025))
+      : Util.alpha(Commons.Color.background, 0.52)
     clip: true
-    opacity: root.dragging ? 0.58 : 1
-    Behavior on opacity { enabled: root.animatedAffordances; NumberAnimation { duration: 60 } }
+    opacity: root.dragging ? 0.58
+      : ((root.gridTile && !previewHover.hovered && !root.isFocusedWindow) ? 0.92 : 1)
+    Behavior on opacity { enabled: root.animatedAffordances; NumberAnimation { duration: 90 } }
+  }
+
+  // Persistent mini header bar for scrolling grid tiles (identifies dark/empty terminals)
+  Rectangle {
+    id: tileHeader
+    parent: visualSurface
+    visible: root.showTileHeader
+    z: 8
+    anchors.top: parent.top
+    anchors.left: parent.left
+    anchors.right: parent.right
+    height: visible ? Math.min(Style.space(28), Math.max(Style.space(22), root.height * 0.14)) : 0
+    color: (root.isFocusedWindow || previewHover.hovered)
+      ? Util.alpha(Commons.Color.accent, 0.20)
+      : Util.alpha(Commons.Color.menu.text, 0.08)
+
+    Rectangle {
+      visible: root.isFocusedWindow || previewHover.hovered
+      anchors.top: parent.top
+      anchors.left: parent.left
+      anchors.right: parent.right
+      height: Math.max(2, Style.space(2))
+      color: Commons.Color.accent
+    }
+
+    Rectangle {
+      anchors.bottom: parent.bottom
+      anchors.left: parent.left
+      anchors.right: parent.right
+      height: 1
+      color: Util.alpha(Commons.Color.menu.text, 0.14)
+    }
+
+    Row {
+      anchors.fill: parent
+      anchors.leftMargin: Math.max(Style.spacing.sm, root.headerLeftInset)
+      anchors.rightMargin: Style.spacing.sm
+      spacing: Style.spacing.xs
+
+      Image {
+        id: headerIcon
+        visible: root.iconSource !== ""
+        anchors.verticalCenter: parent.verticalCenter
+        width: visible ? Math.min(Style.space(14), tileHeader.height - 8) : 0
+        height: width
+        source: root.iconSource
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
+        smooth: true
+      }
+
+      Text {
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.max(1, parent.width
+          - (headerIcon.visible ? headerIcon.width + parent.spacing : 0)
+          - (activeDot.visible ? activeDot.width + parent.spacing : 0))
+        text: root.title
+        textFormat: Text.PlainText
+        color: (root.isFocusedWindow || previewHover.hovered)
+          ? Commons.Color.menu.text
+          : Util.alpha(Commons.Color.menu.text, 0.88)
+        font.family: Style.font.menuFamily
+        font.pixelSize: Style.font.bodySmall
+        font.bold: root.isFocusedWindow || previewHover.hovered
+        elide: Text.ElideRight
+        maximumLineCount: 1
+        verticalAlignment: Text.AlignVCenter
+      }
+
+      Rectangle {
+        id: activeDot
+        visible: root.isFocusedWindow
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.max(6, Style.space(7))
+        height: width
+        radius: width / 2
+        color: Commons.Color.accent
+      }
+    }
   }
 
   Item {
     id: imageArea
     parent: visualSurface
-    anchors.fill: parent
+    clip: true
+    anchors.top: tileHeader.visible ? tileHeader.bottom : visualSurface.top
+    anchors.bottom: visualSurface.bottom
+    anchors.left: visualSurface.left
+    anchors.right: visualSurface.right
+
+    readonly property bool useCoverCrop: root.gridTile
+      && preview.sourceSize.width > 0 && preview.sourceSize.height > 0
+      && imageArea.width > 0 && imageArea.height > 0
+    readonly property real coverScale: useCoverCrop
+      ? Math.max(imageArea.width / preview.sourceSize.width,
+                 imageArea.height / preview.sourceSize.height)
+      : 1
+    readonly property real coverW: useCoverCrop
+      ? preview.sourceSize.width * coverScale : imageArea.width
+    readonly property real coverH: useCoverCrop
+      ? preview.sourceSize.height * coverScale : imageArea.height
 
     ScreencopyView {
       id: preview
-      anchors.fill: parent
+      x: 0
+      y: 0
+      width: imageArea.coverW
+      height: imageArea.coverH
       captureSource: root.captureAllowed ? root.waylandToplevel : null
       live: root.liveCaptureEnabled
       paintCursor: false
       visible: hasContent || root.hasReceivedFrame
     }
 
-    Image {
-      visible: !root.hasReceivedFrame && !preview.hasContent && source !== ""
+    Column {
+      visible: !root.hasReceivedFrame && !preview.hasContent
       anchors.centerIn: parent
-      width: Math.min(parent.width, parent.height) * 0.34
-      height: width
-      source: root.iconSource
-      fillMode: Image.PreserveAspectFit
-      asynchronous: true
-      smooth: true
-      opacity: 0.72
+      spacing: Style.spacing.xs
+
+      Image {
+        visible: root.iconSource !== ""
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(imageArea.width, imageArea.height) * 0.30
+        height: width
+        source: root.iconSource
+        fillMode: Image.PreserveAspectFit
+        asynchronous: true
+        smooth: true
+        opacity: 0.85
+      }
+
+      Text {
+        visible: root.gridTile && imageArea.height >= Style.space(90)
+        anchors.horizontalCenter: parent.horizontalCenter
+        text: "Off-screen"
+        textFormat: Text.PlainText
+        color: Util.alpha(Commons.Color.menu.text, 0.50)
+        font.family: Style.font.menuFamily
+        font.pixelSize: Style.font.bodySmall
+      }
     }
   }
 
@@ -250,14 +372,22 @@ Rectangle {
   Rectangle {
     parent: visualSurface
     anchors.fill: parent
-    z: 5
+    z: 10
     color: "transparent"
     border.width: root.keyboardSelected
       ? (root.showSelectionBorder ? Math.max(2, Style.normalBorderWidth * 2) : 0)
-      : (root.workspaceHighlighted || previewHover.hovered || root.dragging ? Math.max(1, Style.normalBorderWidth) : 0)
-    border.color: root.workspaceHighlighted || root.keyboardSelected || root.dragging
-      ? Commons.Color.accent : Util.alpha(Commons.Color.menu.text, 0.58)
-    radius: root.radius
+      : (root.gridTile
+        ? ((root.isFocusedWindow || previewHover.hovered || root.dragging)
+          ? Math.max(2, Style.normalBorderWidth * 2) : Math.max(1, Style.normalBorderWidth))
+        : (root.workspaceHighlighted || previewHover.hovered || root.dragging ? Math.max(1, Style.normalBorderWidth) : 0))
+    border.color: root.gridTile
+      ? ((root.isFocusedWindow || previewHover.hovered || root.keyboardSelected || root.dragging)
+        ? Commons.Color.accent
+        : Util.alpha(Commons.Color.menu.text, 0.30))
+      : ((root.workspaceHighlighted || root.keyboardSelected || root.dragging)
+        ? Commons.Color.accent
+        : Util.alpha(Commons.Color.menu.text, 0.58))
+    radius: visualSurface.radius
   }
 
   // ── Group Tab Strip ────────────────────────────────────────────────────────
@@ -266,7 +396,7 @@ Rectangle {
     parent: visualSurface
     visible: root.showGroupTabs
     z: 10
-    anchors.top: parent.top
+    anchors.top: tileHeader.visible ? tileHeader.bottom : parent.top
     anchors.topMargin: root.pillEdgeInset
     anchors.horizontalCenter: parent.horizontalCenter
     width: Math.min(

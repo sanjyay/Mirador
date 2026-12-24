@@ -1570,4 +1570,92 @@ TestCase {
     compare(flipped.width, 960)
     compare(flipped.height, 540)
   }
+
+  function test_isScrollingLayoutDetectsOverflowAndIgnoresNormalTiling() {
+    var mon = { name: "eDP-2", x: 0, y: 0, width: 1920, height: 1080, scale: 1, reserved: [0, 35, 0, 0] }
+    var scr = { name: "eDP-2", width: 1920, height: 1080 }
+    var dwindleWs = { lastIpcObject: { tiledLayout: "dwindle" } }
+    var scrollWs = { lastIpcObject: { tiledLayout: "scrolling" } }
+
+    var normalClients = [
+      { at: [12, 47], size: [941, 1021], floating: false },
+      { at: [967, 47], size: [941, 1021], floating: false }
+    ]
+    verify(!WindowGeometry.isScrollingLayout(dwindleWs, normalClients, mon, scr))
+    verify(!WindowGeometry.isScrollingLayout(scrollWs, normalClients, mon, scr))
+
+    var floatingOverflow = [
+      { at: [-200, 100], size: [600, 400], floating: true },
+      { at: [12, 47], size: [941, 1021], floating: false }
+    ]
+    verify(!WindowGeometry.isScrollingLayout(dwindleWs, floatingOverflow, mon, scr))
+
+    var scrollingClients = [
+      { at: [-1807, 47], size: [917, 1021], floating: false },
+      { at: [-876, 47], size: [917, 1021], floating: false },
+      { at: [55, 47], size: [917, 1021], floating: false },
+      { at: [986, 47], size: [917, 1021], floating: false }
+    ]
+    verify(WindowGeometry.isScrollingLayout(scrollWs, scrollingClients, mon, scr))
+    // Fallback detection even without tiledLayout metadata
+    verify(WindowGeometry.isScrollingLayout({}, scrollingClients, mon, scr))
+
+    var slightScrollOverflow = [
+      { at: [-12, 47], size: [941, 1021], floating: false },
+      { at: [943, 47], size: [941, 1021], floating: false }
+    ]
+    verify(WindowGeometry.isScrollingLayout(scrollWs, slightScrollOverflow, mon, scr))
+    verify(!WindowGeometry.isScrollingLayout(dwindleWs, slightScrollOverflow, mon, scr))
+  }
+
+  function test_scrollingGridGeometriesSevenWindowsWrapsInOrder() {
+    var clients = [
+      { at: [986, 47], size: [917, 1021] },   // idx 0 -> 7th (rightmost)
+      { at: [-4600, 47], size: [917, 1021] }, // idx 1 -> 1st (leftmost)
+      { at: [-1807, 47], size: [917, 1021] }, // idx 2 -> 4th
+      { at: [-3669, 47], size: [917, 1021] }, // idx 3 -> 2nd
+      { at: [55, 47], size: [917, 1021] },    // idx 4 -> 6th
+      { at: [-2738, 47], size: [917, 1021] }, // idx 5 -> 3rd
+      { at: [-876, 47], size: [917, 1021] }   // idx 6 -> 5th
+    ]
+    var grid = WindowGeometry.scrollingGridGeometries(clients, 640, 360, 4)
+    compare(grid.length, 7)
+
+    for (var i = 0; i < grid.length; i++) {
+      verify(grid[i].valid)
+      verify(grid[i].gridLayout)
+      verify(grid[i].width > 100 && grid[i].height > 100)
+      verify(grid[i].x >= -0.01 && grid[i].y >= -0.01)
+      verify(grid[i].x + grid[i].width <= 640.01)
+      verify(grid[i].y + grid[i].height <= 360.01)
+    }
+
+    // 7 portrait-ish windows in 16:9 choose 2 rows: 4 on top, 3 on bottom
+    verify(Math.abs(grid[1].y - grid[3].y) < 0.01)
+    verify(Math.abs(grid[3].y - grid[5].y) < 0.01)
+    verify(Math.abs(grid[5].y - grid[2].y) < 0.01)
+    verify(grid[1].x < grid[3].x && grid[3].x < grid[5].x && grid[5].x < grid[2].x)
+
+    verify(grid[6].y > grid[1].y + grid[1].height)
+    verify(Math.abs(grid[6].y - grid[4].y) < 0.01)
+    verify(Math.abs(grid[4].y - grid[0].y) < 0.01)
+    verify(grid[6].x < grid[4].x && grid[4].x < grid[0].x)
+
+    // Full-height, full-width edge-to-edge tiles (no wasted top/bottom/side bands)
+    fuzzyCompare(grid[1].y, 0)
+    fuzzyCompare(grid[6].y + grid[6].height, 360)
+    fuzzyCompare(grid[0].x + grid[0].width, 640)
+    verify(grid[6].width > grid[1].width)
+  }
+
+  function test_scrollingGridForWorkspaceReturnsNullWhenNoOverflow() {
+    var mon = { name: "eDP-2", x: 0, y: 0, width: 1920, height: 1080, scale: 1, reserved: [0, 35, 0, 0] }
+    var scr = { name: "eDP-2", width: 1920, height: 1080 }
+    var ws = { lastIpcObject: { tiledLayout: "scrolling" } }
+    var twoFitting = [
+      { at: [12, 47], size: [941, 1021], floating: false },
+      { at: [967, 47], size: [941, 1021], floating: false }
+    ]
+    compare(WindowGeometry.scrollingGridForWorkspace(ws, twoFitting, mon, scr, 640, 360, 4), null)
+  }
 }

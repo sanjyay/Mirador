@@ -293,6 +293,26 @@ Item {
           anchors.fill: parent
           visible: root.occupied
 
+          readonly property var scrollingGeometries: {
+            var revision = root.toplevelRevision
+            var tops = root.effectiveToplevels
+            var ipcs = []
+            for (var i = 0; i < tops.length; i++) {
+              var p = tops[i]
+              var top = (p && p.toplevel) ? p.toplevel : p
+              ipcs.push((p && p.lastIpcObject) ? p.lastIpcObject : (top ? top.lastIpcObject : null))
+            }
+            var mon = root.selectedMonitor || Hyprland.focusedMonitor
+            return WindowGeometry.scrollingGridForWorkspace(
+              root.selectedWorkspace,
+              ipcs,
+              mon,
+              root.screenForMonitor(mon),
+              spatialPreview.width,
+              spatialPreview.height,
+              Math.max(Style.space(8), Style.spacing.xs))
+          }
+
           property var previewMap: ({})
 
           function syncPreviews() {
@@ -355,10 +375,16 @@ Item {
                 Math.min(spatialPreview.width, Math.max(Style.space(48), spatialPreview.width * 0.15)),
                 Math.min(spatialPreview.height, Math.max(Style.space(36), spatialPreview.height * 0.20)))
 
-              readonly property var displayGeometry: previewGeometry.valid
-                ? previewGeometry
-                : WindowGeometry.fallbackGeometry(itemIndex, root.windowCount,
-                    spatialPreview.width, spatialPreview.height, Style.spacing.xs)
+              readonly property var scrollingGeometry: spatialPreview.scrollingGeometries
+                && itemIndex >= 0 && itemIndex < spatialPreview.scrollingGeometries.length
+                ? spatialPreview.scrollingGeometries[itemIndex]
+                : null
+              readonly property var displayGeometry: scrollingGeometry
+                ? scrollingGeometry
+                : (previewGeometry.valid
+                  ? previewGeometry
+                  : WindowGeometry.fallbackGeometry(itemIndex, root.windowCount,
+                      spatialPreview.width, spatialPreview.height, Style.spacing.xs))
 
               readonly property real dpr: (targetMon && targetMon.scale > 0)
                 ? targetMon.scale
@@ -371,6 +397,9 @@ Item {
               z: itemIndex + 1
 
               toplevel: previewToplevel
+              gridTile: Boolean(previewItem.scrollingGeometry)
+              isFocusedWindow: Boolean(previewItem.scrollingGeometry && Hyprland.activeToplevel
+                && previewToplevel && previewToplevel.address === Hyprland.activeToplevel.address)
               isGroup: Boolean(modelData && modelData.isGroup)
               groupMembers: (modelData && modelData.members) ? modelData.members : []
               liveCaptureEnabled: root.livePreviews && root.visible && previewBox.visible
