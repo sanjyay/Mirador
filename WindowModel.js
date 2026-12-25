@@ -366,6 +366,22 @@ function isSpecialWorkspace(ws) {
   return false
 }
 
+// Hyprland 0.57 reports named and special workspaces with a null id, which
+// Quickshell turns into -1 for all of them, so they collide. Workspaces with a
+// positive id keep it; any other gets a stable key derived from its name, far
+// below the negative ids Hyprland itself has handed out.
+var WORKSPACE_KEY_BASE = -1000000000
+function workspaceKey(ws) {
+  if (!ws) return -1
+  var id = Number(ws.id)
+  if (id > 0) return id
+  var name = String(ws.name || "")
+  if (!name) return -1
+  var h = 5381
+  for (var i = 0; i < name.length; i++) h = ((h * 33) + name.charCodeAt(i)) % 1000000007
+  return WORKSPACE_KEY_BASE - (h % 1000000000)
+}
+
 // Keep a named workspace's stable dispatch name for cycle cancellation.
 // Hyprland assigns ordinary named workspaces negative internal IDs.
 function restoreWorkspaceTarget(ws) {

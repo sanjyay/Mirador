@@ -512,4 +512,17 @@ TestCase {
     compare(result[0].members.length, 1)
     compare(WindowModel.resolveWorkspacePreviews([a, b], "0x1", { "0x1": true, "0x2": true }).length, 0)
   }
+
+  function test_workspaceKeySeparatesWorkspacesThatShareAnId() {
+    var scratchpad = WindowModel.workspaceKey({ id: -1, name: "special:scratchpad" })
+    var stash = WindowModel.workspaceKey({ id: -1, name: "special:stash" })
+    var web = WindowModel.workspaceKey({ id: -1, name: "web" })
+    verify(scratchpad !== stash)
+    verify(scratchpad !== web)
+    verify(stash !== web)
+    verify(web <= WindowModel.WORKSPACE_KEY_BASE)
+    compare(WindowModel.workspaceKey({ id: null, name: "web" }), web)
+    compare(WindowModel.workspaceKey({ id: 3, name: "3" }), 3)
+    compare(WindowModel.workspaceKey(null), -1)
+  }
 }

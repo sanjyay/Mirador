@@ -53,8 +53,8 @@ BorderSurface {
   readonly property var workspaceMonitor: WindowGeometry.workspaceMonitor(
     workspace, Hyprland.monitors ? Hyprland.monitors.values : []) || Hyprland.focusedMonitor
 
-  readonly property int draggedSourceWorkspaceId: draggedToplevel && draggedToplevel.workspace
-    ? Number(draggedToplevel.workspace.id) : -1
+  readonly property int draggedSourceWorkspaceId: draggedToplevel && overview
+    ? overview.sourceWorkspaceId(draggedToplevel) : -1
   readonly property bool validDropTarget: draggedToplevel !== null
     && String(draggedToplevel.address || "") !== ""
     && ((workspaceId > 0 || root.isScratchpad) || root.workspace !== null)
